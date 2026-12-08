@@ -51,6 +51,8 @@ export function CubeViewer3D({
         background: "none",
         hintFacelets: "none",
         experimentalSetupAnchor: "start",
+        experimentalMovePressInput: locked ? "none" : "auto",
+        experimentalDragInput: locked ? "none" : "auto",
         cameraLatitude: 35,
         cameraLongitude: 30,
         tempoScale: speed,
@@ -149,5 +151,10 @@ export function CubeViewer3D({
     );
   }
 
-  return <div ref={containerRef} className={className} />;
+  return (
+    <div
+      ref={containerRef}
+      className={["touch-none select-none", className ?? ""].join(" ")}
+    />
+  );
 }

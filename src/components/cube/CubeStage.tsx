@@ -216,7 +216,7 @@ export function CubeStage({
 
       <div
         className={cn(
-          "pixel-dots relative flex min-h-[360px] flex-1 items-center justify-center overflow-hidden p-3 sm:min-h-[440px] lg:min-h-[520px]",
+          "pixel-dots relative flex min-h-[360px] flex-1 touch-none select-none items-center justify-center overflow-hidden p-3 sm:min-h-[440px] lg:min-h-[520px]",
           fullscreen && "min-h-0",
         )}
       >

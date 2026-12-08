@@ -3,7 +3,10 @@ import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
 import { defineConfig } from "vitest/config";
 
-export default defineConfig({
+export default defineConfig(({ mode }) => ({
+  // GitHub Pages serves this project repo from /cubebench/. Local dev and
+  // tests stay at /, production builds get the subpath base.
+  base: mode === "production" ? "/cubebench/" : "/",
   plugins: [react(), tailwindcss()],
   resolve: {
     alias: {
@@ -25,4 +28,4 @@ export default defineConfig({
     include: ["tests/**/*.test.ts", "tests/**/*.test.tsx"],
     testTimeout: 20_000,
   },
-});
+}));

@@ -339,6 +339,21 @@ describe("requestLlmMove (Agents SDK transport)", () => {
     await requestLlmMove(options);
   });
 
+  it("forwards a max output cap and omits reasoning for the default effort", async () => {
+    const { runAgent, options } = harness({
+      maxOutputTokens: 4096,
+      reasoningEffort: "default",
+    });
+    runAgent.mockImplementation(async ({ agent }) => {
+      expect(agent.modelSettings.maxTokens).toBe(4096);
+      expect(agent.modelSettings.reasoning).toBeUndefined();
+      await invokeTool(agent, "move_cube", { moves: ["U"] });
+      return runResult();
+    });
+
+    await requestLlmMove(options);
+  });
+
   it("sums cached input tokens across runs into responseJson", async () => {
     const { runAgent, options } = harness();
     runAgent
@@ -642,5 +657,42 @@ describe("requestLlmMove (Agents SDK transport)", () => {
     expect(result.selectedActionId).toBe("UP_CW");
     expect(result.moves).toEqual(["U"]);
     expect(runAgent).toHaveBeenCalledTimes(2);
+  });
+
+  it("SubQ Responses path: forwards reasoning effort and max output tokens", async () => {
+    const turn = vi.fn<SubqResponsesTurnFn>(async () => ({
+      response: { id: "resp_cfg", status: "completed", output: [] },
+      usage: { input_tokens: 100, output_tokens: 20 },
+      functionCalls: [
+        {
+          callId: "call_cfg",
+          name: "move_cube",
+          arguments: JSON.stringify({ moves: ["U"] }),
+          status: "completed",
+        },
+      ],
+      timings: { ttftMs: 40, firstReasoningMs: 50, firstToolCallMs: 300 },
+      finishReason: "completed",
+      httpAttempts: 1,
+    }));
+
+    const result = await requestSubqResponsesMoveForTest({
+      options: {
+        environment: stubEnvironment(),
+        apiKey: "sk-test",
+        system: "You are a cube solver.",
+        input: "Solved cube.",
+        reasoningEffort: "max",
+        maxOutputTokens: 2048,
+      },
+      turn,
+    });
+
+    expect(turn.mock.calls[0]![0].reasoningEffort).toBe("max");
+    expect(turn.mock.calls[0]![0].maxOutputTokens).toBe(2048);
+    expect(JSON.parse(result.transmittedRequest)).toMatchObject({
+      reasoningEffort: "max",
+      maxOutputTokens: 2048,
+    });
   });
 });

@@ -16,7 +16,12 @@ import { Slider } from "@/components/ui/slider";
 import { canStart, canStep, canStop } from "@/engine/runner/session-machine";
 import { isTerminalStatus } from "@/types/session";
 import { useApiKeyStore } from "@/stores/api-key-store";
-import { LLM_PROVIDER_PRESETS } from "@/types/subq";
+import {
+  llmApiKeySlot,
+  llmBaseUrlOrDefault,
+  llmModelOrDefault,
+  llmProviderLabel,
+} from "@/types/subq";
 import { useSessionStore } from "@/stores/session-store";
 import { useSettingsStore } from "@/stores/settings-store";
 import { useUiStore } from "@/stores/ui-store";
@@ -65,18 +70,14 @@ export function ControlsBar() {
   const setSolverProvider = useSettingsStore(
     (state) => state.setSolverProvider,
   );
-  const llmProvider = useSettingsStore((state) => state.llmProvider);
-  const llmConfigs = useSettingsStore((state) => state.llmProviderConfigs);
-  const keySlot = solverProvider === "llm" ? llmProvider : "subq";
+  const llmConfig = useSettingsStore((state) => state.llmConfig);
+  const keySlot =
+    solverProvider === "llm" ? llmApiKeySlot(llmConfig.baseUrl) : "subq";
   const hasApiKey = apiKeys[keySlot] !== null;
-  const activePreset = LLM_PROVIDER_PRESETS[keySlot];
   const keyLabel =
-    solverProvider === "llm" ? activePreset.label : "SubQ";
+    solverProvider === "llm" ? llmProviderLabel(llmConfig.baseUrl) : "SubQ";
   const activeModel =
-    solverProvider === "llm"
-      ? llmConfigs[llmProvider].model.trim() ||
-        LLM_PROVIDER_PRESETS[llmProvider].defaultModel
-      : null;
+    solverProvider === "llm" ? llmModelOrDefault(llmConfig.model) : null;
 
   if (!session) return null;
 
@@ -234,7 +235,7 @@ export function ControlsBar() {
               title={
                 value === "decision"
                   ? "SubQ Snap decision model"
-                  : `${LLM_PROVIDER_PRESETS[llmProvider].label} LLM (${llmConfigs[llmProvider].model.trim() || LLM_PROVIDER_PRESETS[llmProvider].defaultModel})`
+                  : `${llmProviderLabel(llmConfig.baseUrl)} LLM (${llmModelOrDefault(llmConfig.model)})`
               }
               onClick={() => setSolverProvider(value)}
               className={cn(
@@ -252,7 +253,7 @@ export function ControlsBar() {
         {solverProvider === "llm" && activeModel && (
           <span
             className="font-mono text-[10px] text-muted-foreground"
-            title={`${activePreset.label} · ${activePreset.defaultBaseUrl}`}
+            title={`${llmProviderLabel(llmConfig.baseUrl)} · ${llmBaseUrlOrDefault(llmConfig.baseUrl)}`}
           >
             {activeModel}
           </span>

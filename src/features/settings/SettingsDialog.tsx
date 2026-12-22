@@ -28,14 +28,12 @@ import { useApiKeyStore } from "@/stores/api-key-store";
 import {
   useSettingsStore,
   withLlmDefaults,
-  type LlmProviderId,
+  type LlmEndpointConfig,
 } from "@/stores/settings-store";
 import { useUiStore } from "@/stores/ui-store";
-import {
-  LLM_PROVIDER_PRESETS,
-  normalizeBaseUrl,
-} from "@/types/subq";
+import { llmApiKeySlot } from "@/types/subq";
 import { DEFAULT_PRICING } from "@/lib/pricing";
+import { LlmEndpointFields } from "./LlmEndpointFields";
 import {
   budgetsAreLongRun,
   LONG_RUN_BUDGETS,
@@ -111,11 +109,8 @@ export function SettingsDialog() {
   const [labels, setLabels] = useState(settings.showStickerLabels);
   const [viewerMode, setViewerMode] = useState(settings.viewerMode);
   const [difficulty, setDifficulty] = useState(settings.defaultDifficulty);
-  const [llmProvider, setLlmProvider] = useState<LlmProviderId>(
-    settings.llmProvider,
-  );
-  const [llmConfigs, setLlmConfigs] = useState(() =>
-    withLlmDefaults(settings.llmProviderConfigs),
+  const [llmConfig, setLlmConfig] = useState<LlmEndpointConfig>(() =>
+    withLlmDefaults(settings.llmConfig),
   );
 
   useEffect(() => {
@@ -135,8 +130,7 @@ export function SettingsDialog() {
     setLabels(settings.showStickerLabels);
     setViewerMode(settings.viewerMode);
     setDifficulty(settings.defaultDifficulty);
-    setLlmProvider(settings.llmProvider);
-    setLlmConfigs(withLlmDefaults(settings.llmProviderConfigs));
+    setLlmConfig(withLlmDefaults(settings.llmConfig));
   }, [open, session, settings]);
 
   const running = busy || session?.status === "RUNNING";
@@ -146,16 +140,12 @@ export function SettingsDialog() {
     settings.setShowStickerLabels(labels);
     settings.setViewerMode(viewerMode);
     settings.setDefaultDifficulty(difficulty);
-    settings.setLlmProvider(llmProvider);
-    (Object.keys(llmConfigs) as LlmProviderId[]).forEach((id) => {
-      const cfg = llmConfigs[id];
-      settings.setLlmProviderConfig(id, {
-        baseUrl: normalizeBaseUrl(cfg.baseUrl),
-        model: cfg.model.trim(),
-      });
-    });
+    const normalizedLlmConfig = withLlmDefaults(llmConfig);
+    settings.setLlmConfig(normalizedLlmConfig);
     useApiKeyStore.getState().setActiveSlot(
-      settings.solverProvider === "llm" ? llmProvider : "subq",
+      settings.solverProvider === "llm"
+        ? llmApiKeySlot(normalizedLlmConfig.baseUrl)
+        : "subq",
     );
     await applyBudgets(budgets);
     await applyRunnerSettings({
@@ -326,99 +316,20 @@ export function SettingsDialog() {
 
           <section className="flex flex-col gap-3">
             <h3 className="font-mono text-[10px] uppercase tracking-[0.2em] text-muted-foreground">
-              LLM provider
+              LLM agent
             </h3>
             <p className="-mt-1 text-[11px] leading-relaxed text-muted-foreground">
               Applies to the LLM (agent) solver only. Snap mode always uses
-              the SubQ Decisions API. Base URL and model are editable and
-              saved per provider; the API key stays in memory only.
+              the SubQ Decisions API. Point the agent at any OpenAI-compatible
+              endpoint; the API key stays in memory only.
             </p>
-            <div className="flex flex-col gap-1">
-              <Label className="text-[11px] text-muted-foreground">
-                Provider
-              </Label>
-              <Select
-                value={llmProvider}
-                onValueChange={(value) => {
-                  const next = value as LlmProviderId;
-                  setLlmProvider(next);
-                  useApiKeyStore.getState().setActiveSlot(
-                    settings.solverProvider === "llm" ? next : "subq",
-                  );
-                }}
-                disabled={running}
-              >
-                <SelectTrigger className="h-8 text-xs">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {(Object.values(LLM_PROVIDER_PRESETS) as (typeof LLM_PROVIDER_PRESETS)[LlmProviderId][]).map(
-                    (preset) => (
-                      <SelectItem key={preset.id} value={preset.id}>
-                        {preset.label}
-                      </SelectItem>
-                    ),
-                  )}
-                </SelectContent>
-              </Select>
-              <p className="text-[11px] text-muted-foreground">
-                {LLM_PROVIDER_PRESETS[llmProvider].description}
-              </p>
-            </div>
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              <div className="flex flex-col gap-1">
-                <Label
-                  htmlFor="llm-base-url"
-                  className="text-[11px] text-muted-foreground"
-                >
-                  Base URL
-                </Label>
-                <Input
-                  id="llm-base-url"
-                  value={llmConfigs[llmProvider].baseUrl}
-                  onChange={(event) =>
-                    setLlmConfigs((current) => ({
-                      ...current,
-                      [llmProvider]: {
-                        ...current[llmProvider],
-                        baseUrl: event.target.value,
-                      },
-                    }))
-                  }
-                  disabled={running}
-                  placeholder={LLM_PROVIDER_PRESETS[llmProvider].defaultBaseUrl}
-                  autoComplete="off"
-                  spellCheck={false}
-                  className="h-8 font-mono text-xs"
-                />
-              </div>
-              <div className="flex flex-col gap-1">
-                <Label
-                  htmlFor="llm-model"
-                  className="text-[11px] text-muted-foreground"
-                >
-                  Model
-                </Label>
-                <Input
-                  id="llm-model"
-                  value={llmConfigs[llmProvider].model}
-                  onChange={(event) =>
-                    setLlmConfigs((current) => ({
-                      ...current,
-                      [llmProvider]: {
-                        ...current[llmProvider],
-                        model: event.target.value,
-                      },
-                    }))
-                  }
-                  disabled={running}
-                  placeholder={LLM_PROVIDER_PRESETS[llmProvider].defaultModel}
-                  autoComplete="off"
-                  spellCheck={false}
-                  className="h-8 font-mono text-xs"
-                />
-              </div>
-            </div>
+            <LlmEndpointFields
+              value={llmConfig}
+              onChange={(patch) =>
+                setLlmConfig((current) => ({ ...current, ...patch }))
+              }
+              disabled={running}
+            />
           </section>
 
           <Separator />

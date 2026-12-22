@@ -4,6 +4,7 @@ import { Progress } from "@/components/ui/progress";
 import { CodeBlock } from "@/components/common/CodeBlock";
 import { formatPercent, formatTokens } from "@/lib/format";
 import { getRepository } from "@/storage";
+import { useSettingsStore } from "@/stores/settings-store";
 import type { StoredRequest } from "@/storage/repositories/types";
 import { SUBQ_CONTEXT_FRACTION_WARN, SUBQ_CONTEXT_TOKENS } from "@/types/subq";
 
@@ -19,6 +20,19 @@ interface ParsedResponse {
   confidence?: number;
   inputTokens?: number;
   outputTokens?: number;
+}
+
+function readMaxTokenWindow(requestJson: string): number | null {
+  try {
+    const parsed = JSON.parse(requestJson) as { maxTokenWindow?: unknown };
+    return typeof parsed.maxTokenWindow === "number" &&
+      Number.isFinite(parsed.maxTokenWindow) &&
+      parsed.maxTokenWindow > 0
+      ? parsed.maxTokenWindow
+      : null;
+  } catch {
+    return null;
+  }
 }
 
 function parseResponse(raw: string): ParsedResponse {
@@ -53,6 +67,13 @@ export function RequestResponsePanel({
     undefined,
   );
   const [error, setError] = useState<string | null>(null);
+  const solverProvider = useSettingsStore((state) => state.solverProvider);
+  const llmMaxTokenWindow = useSettingsStore(
+    (state) => state.llmConfig.maxTokenWindow,
+  );
+  const contextTokens =
+    (stored ? readMaxTokenWindow(stored.requestJson) : null) ??
+    (solverProvider === "llm" ? llmMaxTokenWindow : SUBQ_CONTEXT_TOKENS);
 
   useEffect(() => {
     let cancelled = false;
@@ -104,13 +125,13 @@ export function RequestResponsePanel({
 
   if (kind === "request") {
     const estimate = Math.ceil(stored.requestJson.length / 4);
-    const fraction = estimate / SUBQ_CONTEXT_TOKENS;
+    const fraction = estimate / contextTokens;
     return (
       <div className="grid gap-2 p-2">
         <div className="flex flex-wrap items-center gap-2 font-mono text-[9px] text-muted-foreground">
           <span className="uppercase tracking-[0.12em]">context estimate</span>
           <span className="tabular text-foreground">
-            ~{formatTokens(estimate)} / {formatTokens(SUBQ_CONTEXT_TOKENS)}
+            ~{formatTokens(estimate)} / {formatTokens(contextTokens)}
           </span>
           <span className="tabular">{formatPercent(fraction, 1)}</span>
           <Badge

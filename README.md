@@ -1,6 +1,6 @@
 # CubeBench
 
-A frontend-only benchmark for sequential AI decision making on a standard 3×3 Rubik's Cube. CubeBench provides the environment, memory, execution runner, persistence, metrics, and inspection UI. The solving decision is made by **SubQ Snap** through the SubQ Decisions API, or by **SubQ Savant** through the Chat Completions API when the LLM switch is on.
+A frontend-only benchmark for sequential AI decision making on a standard 3×3 Rubik's Cube. CubeBench provides the environment, memory, execution runner, persistence, metrics, and inspection UI. The solving decision is made by **SubQ Snap** through the SubQ Decisions API, or by an **LLM agent** through any OpenAI-compatible API when the LLM switch is on.
 
 The application contains **no solver of its own**. There is no Kociemba, BFS/DFS/A*, IDA*, beam search, MCTS, OLL/PLL, inverse-scramble shortcut, heuristic ranking, fallback move, or automatic move correction. Every executed solving move is one validated action ID returned by the model.
 
@@ -57,7 +57,8 @@ Playwright needs a browser once: `pnpm exec playwright install chromium`.
 - Endpoint: `POST https://api.subq.ai/v1/systemone`
 - Model: `subq-snap-1.3`
 - Auth: `Authorization: Bearer <key>` header, never the body
-- Context limit used for the UI estimate: 393,216 tokens
+- Context limit used for the UI estimate: 393,216 tokens (editable for the LLM agent)
+- LLM agent: configurable directly from **Connect API** or Settings with an OpenAI-compatible base URL, model name, max token window, max output tokens (0 = provider default) and reasoning effort (`default`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`). The default endpoint is SubQ Savant (`https://api.subq.ai/v1`, `subq-savant-1.4`), and any other OpenAI-compatible endpoint uses its own memory-only API key.
 
 The request is one `choice` question named `next_move` with all 18 action IDs as criteria. The response must contain `answers.next_move` with a choice, confidence, probabilities, and usage.
 

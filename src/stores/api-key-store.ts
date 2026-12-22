@@ -5,7 +5,10 @@ import {
 } from "@/providers/subq/subq-client";
 import { testLlmConnection } from "@/providers/subq/subq-llm";
 import { describeSubQError } from "@/providers/subq/subq-errors";
-import { LLM_PROVIDER_PRESETS, type LlmProviderId } from "@/types/subq";
+import {
+  llmBaseUrlOrDefault,
+  llmModelOrDefault,
+} from "@/types/subq";
 
 export type ConnectionStatus =
   | "disconnected"
@@ -14,12 +17,16 @@ export type ConnectionStatus =
   | "connected"
   | "error";
 
-/** One API key per LLM provider, plus the SubQ key for Snap mode. */
-export type ApiKeySlot = LlmProviderId;
+/**
+ * One key for the SubQ Decisions API (Snap, and SubQ-hosted LLM endpoints),
+ * plus one key for any other OpenAI-compatible LLM endpoint.
+ */
+export type ApiKeySlot = "subq" | "llm";
 
 export interface LlmEndpoint {
   baseUrl: string;
   model: string;
+  providerLabel?: string;
 }
 
 interface ApiKeyState {
@@ -41,7 +48,7 @@ interface ApiKeyState {
 
 let testController: AbortController | null = null;
 
-const DISCONNECTED: Record<ApiKeySlot, null> = { subq: null, meta: null };
+const DISCONNECTED: Record<ApiKeySlot, null> = { subq: null, llm: null };
 
 function statusFor(key: string | null): ConnectionStatus {
   return key ? "untested" : "disconnected";
@@ -49,8 +56,8 @@ function statusFor(key: string | null): ConnectionStatus {
 
 /**
  * API keys live only in memory. They are never persisted, exported, logged or
- * placed in a request body. One slot per provider (SubQ for Snap + Savant,
- * Meta for Muse Ember) so switching providers keeps both keys.
+ * placed in a request body. SubQ-hosted endpoints share the SubQ slot;
+ * any other OpenAI-compatible endpoint gets its own slot.
  */
 export const useApiKeyStore = create<ApiKeyState>()((set, get) => ({
   apiKeys: { ...DISCONNECTED },
@@ -117,15 +124,15 @@ export const useApiKeyStore = create<ApiKeyState>()((set, get) => ({
     testController = controller;
     set({ status: "testing", error: null, connection: null });
     try {
-      const connection =
-        slot === "subq"
-          ? await testSubQConnection(apiKey, controller.signal)
-          : await testLlmConnection({
-              apiKey,
-              baseUrl: endpoint?.baseUrl ?? LLM_PROVIDER_PRESETS.meta.defaultBaseUrl,
-              model: endpoint?.model?.trim() || LLM_PROVIDER_PRESETS.meta.defaultModel,
-              signal: controller.signal,
-            });
+      const connection = endpoint
+        ? await testLlmConnection({
+            apiKey,
+            baseUrl: llmBaseUrlOrDefault(endpoint.baseUrl),
+            model: llmModelOrDefault(endpoint.model),
+            providerLabel: endpoint.providerLabel,
+            signal: controller.signal,
+          })
+        : await testSubQConnection(apiKey, controller.signal);
       if (controller.signal.aborted) return false;
       // Only apply if the user has not switched slots mid-test.
       if (get().activeSlot !== slot) return false;

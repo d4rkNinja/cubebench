@@ -2,56 +2,49 @@ import { create } from "zustand";
 import { persist } from "zustand/middleware";
 import { DEFAULT_BUDGETS, type ExecutionBudgets } from "@/types/session";
 import {
-  LLM_PROVIDER_PRESETS,
+  DEFAULT_LLM_ENDPOINT_CONFIG,
+  isReasoningEffort,
   normalizeBaseUrl,
+  type LlmEndpointConfig,
   type LlmProviderId,
 } from "@/types/subq";
 
 export type Theme = "dark" | "light";
 export type ViewerMode = "3d" | "2d";
 export type SolverProvider = "decision" | "llm";
-export type { LlmProviderId };
+export type { LlmProviderId, LlmEndpointConfig };
 
-/**
- * Per-provider LLM endpoint overrides. Base URL and model stay editable (the
- * preset is only the default), and are persisted per provider so switching
- * back restores each one's values.
- */
-export interface LlmProviderConfig {
-  baseUrl: string;
-  model: string;
-}
-
-export type LlmProviderConfigs = Record<LlmProviderId, LlmProviderConfig>;
-
-export const DEFAULT_LLM_PROVIDER_CONFIGS: LlmProviderConfigs = {
-  subq: {
-    baseUrl: LLM_PROVIDER_PRESETS.subq.defaultBaseUrl,
-    model: LLM_PROVIDER_PRESETS.subq.defaultModel,
-  },
-  meta: {
-    baseUrl: LLM_PROVIDER_PRESETS.meta.defaultBaseUrl,
-    model: LLM_PROVIDER_PRESETS.meta.defaultModel,
-  },
-};
-
-/** Fill any missing provider config with its preset defaults. */
-export function withLlmDefaults(info: Partial<LlmProviderConfigs> | undefined): LlmProviderConfigs {
-  const pick = (id: LlmProviderId): LlmProviderConfig => {
-    const saved = info?.[id];
-    const preset = LLM_PROVIDER_PRESETS[id];
-    return {
-      baseUrl:
-        typeof saved?.baseUrl === "string" && saved.baseUrl.trim() !== ""
-          ? normalizeBaseUrl(saved.baseUrl)
-          : preset.defaultBaseUrl,
-      model:
-        typeof saved?.model === "string" && saved.model.trim() !== ""
-          ? saved.model.trim()
-          : preset.defaultModel,
-    };
+/** Fill any missing LLM endpoint field with its default. */
+export function withLlmDefaults(
+  info: Partial<LlmEndpointConfig> | undefined,
+): LlmEndpointConfig {
+  const maxTokenWindow =
+    typeof info?.maxTokenWindow === "number" &&
+    Number.isFinite(info.maxTokenWindow) &&
+    info.maxTokenWindow > 0
+      ? Math.floor(info.maxTokenWindow)
+      : DEFAULT_LLM_ENDPOINT_CONFIG.maxTokenWindow;
+  const maxOutputTokens =
+    typeof info?.maxOutputTokens === "number" &&
+    Number.isFinite(info.maxOutputTokens) &&
+    info.maxOutputTokens >= 0
+      ? Math.floor(info.maxOutputTokens)
+      : DEFAULT_LLM_ENDPOINT_CONFIG.maxOutputTokens;
+  return {
+    baseUrl:
+      typeof info?.baseUrl === "string" && info.baseUrl.trim() !== ""
+        ? normalizeBaseUrl(info.baseUrl)
+        : DEFAULT_LLM_ENDPOINT_CONFIG.baseUrl,
+    model:
+      typeof info?.model === "string" && info.model.trim() !== ""
+        ? info.model.trim()
+        : DEFAULT_LLM_ENDPOINT_CONFIG.model,
+    maxTokenWindow,
+    maxOutputTokens,
+    reasoningEffort: isReasoningEffort(info?.reasoningEffort)
+      ? info.reasoningEffort
+      : DEFAULT_LLM_ENDPOINT_CONFIG.reasoningEffort,
   };
-  return { subq: pick("subq"), meta: pick("meta") };
 }
 
 interface SettingsState {
@@ -64,10 +57,8 @@ interface SettingsState {
   showStickerLabels: boolean;
   viewerMode: ViewerMode;
   solverProvider: SolverProvider;
-  /** Which LLM agent provider the LLM solver path talks to. */
-  llmProvider: LlmProviderId;
-  /** Editable base URL + model per LLM provider (persisted). */
-  llmProviderConfigs: LlmProviderConfigs;
+  /** OpenAI-compatible endpoint the LLM agent runs against (persisted). */
+  llmConfig: LlmEndpointConfig;
   setTheme: (theme: Theme) => void;
   toggleTheme: () => void;
   setAnimationSpeed: (speed: number) => void;
@@ -78,11 +69,7 @@ interface SettingsState {
   setShowStickerLabels: (value: boolean) => void;
   setViewerMode: (mode: ViewerMode) => void;
   setSolverProvider: (provider: SolverProvider) => void;
-  setLlmProvider: (provider: LlmProviderId) => void;
-  setLlmProviderConfig: (
-    provider: LlmProviderId,
-    patch: Partial<LlmProviderConfig>,
-  ) => void;
+  setLlmConfig: (patch: Partial<LlmEndpointConfig>) => void;
 }
 
 export const useSettingsStore = create<SettingsState>()(
@@ -99,8 +86,7 @@ export const useSettingsStore = create<SettingsState>()(
       showStickerLabels: false,
       viewerMode: "3d",
       solverProvider: "decision",
-      llmProvider: "subq",
-      llmProviderConfigs: { ...DEFAULT_LLM_PROVIDER_CONFIGS },
+      llmConfig: { ...DEFAULT_LLM_ENDPOINT_CONFIG },
 
       setTheme: (theme) => set({ theme }),
       toggleTheme: () => set({ theme: get().theme === "dark" ? "light" : "dark" }),
@@ -116,46 +102,51 @@ export const useSettingsStore = create<SettingsState>()(
       setShowStickerLabels: (showStickerLabels) => set({ showStickerLabels }),
       setViewerMode: (viewerMode) => set({ viewerMode }),
       setSolverProvider: (solverProvider) => set({ solverProvider }),
-      setLlmProvider: (llmProvider) => set({ llmProvider }),
-      setLlmProviderConfig: (provider, patch) =>
-        set({
-          llmProviderConfigs: {
-            ...get().llmProviderConfigs,
-            [provider]: { ...get().llmProviderConfigs[provider], ...patch },
-          },
-        }),
+      setLlmConfig: (patch) =>
+        set({ llmConfig: withLlmDefaults({ ...get().llmConfig, ...patch }) }),
     }),
     {
       name: "cubebench-settings",
-      version: 5,
+      version: 6,
       migrate: (persisted, version) => {
-        const state = persisted as Partial<SettingsState>;
-        if (version < 5) {
-          // v5 added the LLM provider switch (SubQ Savant / Meta Muse
-          // Ember) with editable per-provider base URL + model. Existing
-          // providers keep the preset defaults.
-          return {
-            ...state,
-            llmProvider: state.llmProvider ?? "subq",
-            llmProviderConfigs: withLlmDefaults(state.llmProviderConfigs),
-          };
-        }
+        const state = (persisted ?? {}) as Record<string, unknown>;
         if (version < 2) {
           // v2 opened the long-run allowance: no time, token or cost
           // ceiling.
-          return { ...state, budgets: { ...DEFAULT_BUDGETS } };
+          state.budgets = { ...DEFAULT_BUDGETS };
         }
-        if (version < 3 && state.budgets?.maxMoves === 10_000) {
+        if (
+          version < 3 &&
+          (state.budgets as ExecutionBudgets | undefined)?.maxMoves === 10_000
+        ) {
           // v3 lowered the step allowance from 10,000 to 1,000. Keep custom
           // budgets the user set themselves.
-          return { ...state, budgets: { ...DEFAULT_BUDGETS } };
+          state.budgets = { ...DEFAULT_BUDGETS };
         }
         if (version < 4 && state.requestTimeoutMs === 60_000) {
           // v4 raised the default request timeout so Savant reasoning
           // rounds are not aborted at 60s. Keep custom timeouts.
-          return { ...state, requestTimeoutMs: 300_000 };
+          state.requestTimeoutMs = 300_000;
         }
-        return state as SettingsState;
+        if (version < 6) {
+          // v6 replaced the fixed provider list with one editable
+          // OpenAI-compatible endpoint config.
+          const legacyProvider = state.llmProvider === "meta" ? "meta" : "subq";
+          const legacyConfigs = state.llmProviderConfigs as
+            | Partial<
+                Record<"subq" | "meta", Partial<LlmEndpointConfig>>
+              >
+            | undefined;
+          const legacyConfig = legacyConfigs?.[legacyProvider];
+          delete state.llmProvider;
+          delete state.llmProviderConfigs;
+          state.llmConfig = withLlmDefaults(legacyConfig);
+        } else {
+          state.llmConfig = withLlmDefaults(
+            state.llmConfig as Partial<LlmEndpointConfig> | undefined,
+          );
+        }
+        return state as unknown as SettingsState;
       },
     },
   ),

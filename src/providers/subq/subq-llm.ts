@@ -32,18 +32,15 @@ import type {
   SubQResponse,
 } from "@/types/decision";
 import {
+  DEFAULT_REASONING_EFFORT,
   normalizeBaseUrl,
   SUBQ_LLM_BASE_URL,
   SUBQ_LLM_MODEL,
+  type ReasoningEffort,
 } from "@/types/subq";
 import { SubQError } from "./subq-errors";
 
-/**
- * Reasoning effort accepted by SubQ Savant. Kept narrower than the SDK's
- * `ModelSettingsReasoningEffort` on purpose: these are the values that were
- * measured against the live model.
- */
-export type ReasoningEffort = "minimal" | "low" | "medium" | "high";
+export type { ReasoningEffort };
 
 /** One model-requested tool call, with the output the tool produced, if any. */
 export interface AgentToolCallLog {
@@ -156,10 +153,17 @@ export interface RequestLlmMoveOptions {
    *
    * Defaults to "low": measured live on the Savant model, the provider default
    * effort took roughly 50-195s per move, while "low" took roughly 13s, and the
-   * cube tools give the model a cheap way to check its work. Override with
-   * "minimal" for speed or "medium"/"high" when a position needs deeper search.
+   * cube tools give the model a cheap way to check its work. "default" omits
+   * the field so the provider decides; wider values let custom models choose.
    */
   reasoningEffort?: ReasoningEffort;
+  /**
+   * Maximum output tokens per model response. Omitted or 0 uses the provider
+   * default (no cap).
+   */
+  maxOutputTokens?: number;
+  /** Context window used for the request-size estimate (not sent to the API). */
+  maxTokenWindow?: number;
   /**
    * Called exactly once with attempt 1 before the first request. Retries are
    * left to the OpenAI SDK (maxRetries), so this does not report every HTTP
@@ -184,7 +188,22 @@ const MIN_TIMEOUT_MS = 600_000;
 // through to the forced-commit run instead. (maxRetries is pinned to 0 in
 // requestLlmMove; DEFAULT_MAX_RETRIES documents the intent for readers.)
 const DEFAULT_MAX_RETRIES = 0;
-const DEFAULT_REASONING_EFFORT: ReasoningEffort = "low";
+
+/**
+ * Base URLs whose Responses endpoint answered 404/405 in this tab. Later
+ * turns go straight to chat completions instead of probing again.
+ */
+const responsesUnsupportedBaseUrls = new Set<string>();
+
+/** A positive integer output cap, or undefined for the provider default. */
+function normalizeMaxOutputTokens(
+  value: number | undefined,
+): number | undefined {
+  if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) {
+    return undefined;
+  }
+  return Math.floor(value);
+}
 /**
  * Stable prompt-cache key for Savant chat-completions requests.
  *
@@ -493,6 +512,7 @@ function buildAgent(params: {
   model: string | Model;
   tools: Tool[];
   reasoningEffort: ReasoningEffort;
+  maxOutputTokens?: number;
   promptCacheKey?: string;
 }): Agent {
   return new Agent({
@@ -501,7 +521,13 @@ function buildAgent(params: {
     model: params.model,
     tools: params.tools,
     modelSettings: {
-      reasoning: { effort: params.reasoningEffort },
+      // "default" leaves reasoning out so the provider applies its own default.
+      ...(params.reasoningEffort !== "default"
+        ? { reasoning: { effort: params.reasoningEffort } }
+        : {}),
+      ...(params.maxOutputTokens
+        ? { maxTokens: params.maxOutputTokens }
+        : {}),
       // @openai/agents 0.23.1 spreads providerData into the chat-completions
       // request body, so this becomes prompt_cache_key in the POST payload.
       // Only sent when a cache key is configured (SubQ by default).
@@ -758,27 +784,45 @@ export async function requestLlmMove(
     options.maxToolRounds ?? DEFAULT_MAX_TOOL_ROUNDS,
   );
   const reasoningEffort = options.reasoningEffort ?? DEFAULT_REASONING_EFFORT;
+  const maxOutputTokens = normalizeMaxOutputTokens(options.maxOutputTokens);
 
   throwIfAborted(signal, providerLabel);
 
+  let attemptReported = false;
   // Both providers (SubQ Savant and Meta Muse Ember) use the direct,
   // streaming Responses API below: stateful `previous_response_id`
   // continuity replays reasoning server-side, and SSE events give real
   // TTFT/reasoning timings plus raw reasoning/cached token usage. This
   // removes the Agents SDK's extra chat-completions round-trips from the
   // hot path. An injected `runAgent` (legacy tests) stays on the old seam.
+  // If an OpenAI-compatible endpoint has no Responses API, fall through to
+  // the Agents SDK chat-completions transport instead of failing the run.
   if (!options.runAgent) {
-    return requestSubqResponsesMoveInternal({
-      options,
-      apiKey,
-      baseUrl,
-      modelId,
-      providerLabel,
-      promptCacheKey,
-      timeoutMs,
-      reasoningEffort,
-      maxToolRounds,
-    });
+    options.onAttempt?.(1);
+    attemptReported = true;
+    if (!responsesUnsupportedBaseUrls.has(baseUrl)) {
+      try {
+        return await requestSubqResponsesMoveInternal({
+          options,
+          apiKey,
+          baseUrl,
+          modelId,
+          providerLabel,
+          promptCacheKey,
+          timeoutMs,
+          reasoningEffort,
+          maxOutputTokens,
+          maxToolRounds,
+        });
+      } catch (error) {
+        if (signal?.aborted) throw error;
+        const responsesUnsupported =
+          error instanceof SubQError &&
+          (error.status === 404 || error.status === 405);
+        if (!responsesUnsupported) throw error;
+        responsesUnsupportedBaseUrls.add(baseUrl);
+      }
+    }
   }
 
   let runAgent = options.runAgent;
@@ -794,7 +838,7 @@ export async function requestLlmMove(
     runAgent = createDefaultAgentRunner();
   }
 
-  options.onAttempt?.(1);
+  if (!attemptReported) options.onAttempt?.(1);
 
   const startedAt = performance.now();
   const submission: SubmissionRecord = { moves: null, rationale: null };
@@ -825,6 +869,7 @@ export async function requestLlmMove(
     model,
     tools,
     reasoningEffort,
+    maxOutputTokens,
     promptCacheKey,
   });
   let continuation: AgentInputItem[] | null = null;
@@ -861,6 +906,7 @@ export async function requestLlmMove(
       model,
       tools: forcedTools,
       reasoningEffort,
+      maxOutputTokens,
       promptCacheKey,
     });
     const commitInput = forcedInputFromContinuation(
@@ -924,6 +970,8 @@ export async function requestLlmMove(
       input: options.input,
       tools: tools.map((candidate) => candidate.name),
       reasoningEffort,
+      maxOutputTokens: maxOutputTokens ?? null,
+      maxTokenWindow: options.maxTokenWindow ?? null,
       provider: providerLabel,
       baseUrl,
       model: modelId,
@@ -1096,6 +1144,7 @@ async function streamSubqTurn(params: {
   previousResponseId?: string | null;
   promptCacheKey?: string;
   reasoningEffort: ReasoningEffort;
+  maxOutputTokens?: number;
   signal?: AbortSignal;
   startedAt: number;
 }): Promise<SubqTurnOutcome> {
@@ -1106,7 +1155,12 @@ async function streamSubqTurn(params: {
       input: params.input as never,
       ...(params.previousResponseId ? { previous_response_id: params.previousResponseId } : {}),
       tools: [toResponsesTool()] as never,
-      reasoning: { effort: params.reasoningEffort },
+      ...(params.reasoningEffort !== "default"
+        ? { reasoning: { effort: params.reasoningEffort } }
+        : {}),
+      ...(params.maxOutputTokens
+        ? { max_output_tokens: params.maxOutputTokens }
+        : {}),
       ...(params.promptCacheKey ? { prompt_cache_key: params.promptCacheKey } : {}),
       stream: true,
     },
@@ -1221,12 +1275,12 @@ async function requestSubqResponsesMoveInternal(params: {
   promptCacheKey?: string;
   timeoutMs: number;
   reasoningEffort: ReasoningEffort;
+  maxOutputTokens?: number;
   maxToolRounds: number;
   turnFn?: SubqResponsesTurnFn;
 }): Promise<SubQDecisionResult> {
   const { options } = params;
   const signal = options.signal;
-  options.onAttempt?.(1);
   const startedAt = performance.now();
   const client = defaultCreateClient(params.apiKey, params.timeoutMs, 0, params.baseUrl);
   const streamTurn = params.turnFn ?? streamSubqTurn;
@@ -1265,6 +1319,7 @@ async function requestSubqResponsesMoveInternal(params: {
       previousResponseId: chained ? (options.previousResponseId as string) : null,
       promptCacheKey: params.promptCacheKey,
       reasoningEffort: params.reasoningEffort,
+      maxOutputTokens: params.maxOutputTokens,
       signal,
       startedAt,
     });
@@ -1341,6 +1396,7 @@ async function requestSubqResponsesMoveInternal(params: {
         previousResponseId: lastId,
         promptCacheKey: params.promptCacheKey,
         reasoningEffort: params.reasoningEffort,
+        maxOutputTokens: params.maxOutputTokens,
         signal,
         startedAt,
       });
@@ -1420,6 +1476,8 @@ async function requestSubqResponsesMoveInternal(params: {
       previousToolCallId: chained ? previousToolCall!.callId : null,
       tools: ["move_cube"],
       reasoningEffort: params.reasoningEffort,
+      maxOutputTokens: params.maxOutputTokens ?? null,
+      maxTokenWindow: params.options.maxTokenWindow ?? null,
       provider: params.providerLabel,
       baseUrl: params.baseUrl,
       model: params.modelId,
@@ -1458,6 +1516,7 @@ export async function requestSubqResponsesMoveForTest(params: {
   turn: SubqResponsesTurnFn;
 }): Promise<SubQDecisionResult> {
   const { options } = params;
+  options.onAttempt?.(1);
   return requestSubqResponsesMoveInternal({
     options,
     apiKey: options.apiKey,
@@ -1472,6 +1531,7 @@ export async function requestSubqResponsesMoveForTest(params: {
         : PROMPT_CACHE_KEY,
     timeoutMs: Math.max(options.timeoutMs ?? DEFAULT_TIMEOUT_MS, MIN_TIMEOUT_MS),
     reasoningEffort: options.reasoningEffort ?? DEFAULT_REASONING_EFFORT,
+    maxOutputTokens: normalizeMaxOutputTokens(options.maxOutputTokens),
     maxToolRounds: Math.max(1, options.maxToolRounds ?? DEFAULT_MAX_TOOL_ROUNDS),
     turnFn: params.turn,
   });

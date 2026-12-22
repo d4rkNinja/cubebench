@@ -14,7 +14,7 @@ import { CubeStage } from "@/components/cube/CubeStage";
 import { DIFFICULTY_OPTIONS } from "@/engine/benchmark/fixtures";
 import { useSessionStore } from "@/stores/session-store";
 import { useSettingsStore } from "@/stores/settings-store";
-import { SUBQ_LLM_MODEL } from "@/types/subq";
+import { llmModelOrDefault } from "@/types/subq";
 import { ControlsBar } from "./ControlsBar";
 import { DecisionInspector } from "./DecisionInspector";
 import { MemoryPanel } from "./MemoryPanel";
@@ -42,6 +42,7 @@ export function PlaygroundPage() {
   );
   const selectStep = useSessionStore((state) => state.selectStep);
   const solverProvider = useSettingsStore((state) => state.solverProvider);
+  const llmConfig = useSettingsStore((state) => state.llmConfig);
 
   if (!ready || !session) {
     return (
@@ -69,7 +70,9 @@ export function PlaygroundPage() {
         <span className="truncate font-mono text-[9px] text-muted-foreground">
           run {session.id.slice(0, 8)} · seed {session.fixture.seed} ·{" "}
           {records[records.length - 1]?.model ??
-            (solverProvider === "llm" ? SUBQ_LLM_MODEL : session.model)}
+            (solverProvider === "llm"
+              ? llmModelOrDefault(llmConfig.model)
+              : session.model)}
         </span>
         <label className="ml-auto flex items-center gap-1.5 font-mono text-[9px] uppercase tracking-wider text-muted-foreground">
           Difficulty

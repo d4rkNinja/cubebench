@@ -19,48 +19,32 @@ import {
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Separator } from "@/components/ui/separator";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
 import { Label } from "@/components/ui/label";
 import { useApiKeyStore, type ApiKeySlot } from "@/stores/api-key-store";
-import { useSettingsStore } from "@/stores/settings-store";
+import { useSettingsStore, withLlmDefaults } from "@/stores/settings-store";
 import { useUiStore } from "@/stores/ui-store";
 import {
-  LLM_PROVIDER_PRESETS,
-  META_LLM_MODEL,
-  SUBQ_LLM_MODEL,
+  llmApiKeySlot,
+  llmBaseUrlOrDefault,
+  llmModelOrDefault,
+  llmProviderLabel,
   SUBQ_MODEL,
-  type LlmProviderId,
+  type LlmEndpointConfig,
 } from "@/types/subq";
 import { cn } from "@/lib/utils";
+import { LlmEndpointFields } from "./LlmEndpointFields";
 
-type ProviderChoice = "subq-snap" | "subq-llm" | "meta-llm";
+type ApiMode = "snap" | "llm";
 
-const PROVIDER_CHOICES: { value: ProviderChoice; label: string; slot: ApiKeySlot }[] = [
-  { value: "subq-snap", label: "SubQ Snap — decision model", slot: "subq" },
-  { value: "subq-llm", label: "SubQ Savant — LLM agent", slot: "subq" },
-  { value: "meta-llm", label: "Meta Muse Ember — LLM agent", slot: "meta" },
+const MODE_CHOICES: { value: ApiMode; label: string }[] = [
+  { value: "snap", label: "SubQ Snap" },
+  { value: "llm", label: "LLM (OpenAI-compatible)" },
 ];
-
-const MODEL_PRESETS: Record<LlmProviderId, { value: string; label: string }[]> = {
-  subq: [{ value: SUBQ_LLM_MODEL, label: "subq-savant-1.4 — Savant LLM" }],
-  meta: [
-    { value: META_LLM_MODEL, label: "muse-ember-1.1 — Muse Ember 1.1" },
-    { value: "muse-ember-1.0", label: "muse-ember-1.0 — Muse Ember 1.0" },
-  ],
-};
-
-const CUSTOM_MODEL = "__custom_model__";
 
 export function ApiKeyDialog() {
   const open = useUiStore((state) => state.apiKeyDialogOpen);
   const close = useUiStore((state) => state.closeApiKeyDialog);
-  const apiKey = useApiKeyStore((state) => state.apiKeys[state.activeSlot]);
+  const apiKeys = useApiKeyStore((state) => state.apiKeys);
   const status = useApiKeyStore((state) => state.status);
   const error = useApiKeyStore((state) => state.error);
   const connection = useApiKeyStore((state) => state.connection);
@@ -69,142 +53,145 @@ export function ApiKeyDialog() {
   const testConnection = useApiKeyStore((state) => state.testConnection);
 
   const solverProvider = useSettingsStore((state) => state.solverProvider);
-  const llmProvider = useSettingsStore((state) => state.llmProvider);
-  const llmConfigs = useSettingsStore((state) => state.llmProviderConfigs);
-  const setLlmProvider = useSettingsStore((state) => state.setLlmProvider);
-  const setLlmProviderConfig = useSettingsStore(
-    (state) => state.setLlmProviderConfig,
-  );
+  const llmConfig = useSettingsStore((state) => state.llmConfig);
+  const setLlmConfig = useSettingsStore((state) => state.setLlmConfig);
   const setSolverProvider = useSettingsStore(
     (state) => state.setSolverProvider,
   );
 
   const [draft, setDraft] = useState("");
   const [show, setShow] = useState(false);
-  const [choice, setChoice] = useState<ProviderChoice>("subq-snap");
-  const [modelDraft, setModelDraft] = useState("");
+  const [mode, setMode] = useState<ApiMode>("snap");
+  const [configDraft, setConfigDraft] = useState<LlmEndpointConfig>(() =>
+    withLlmDefaults(llmConfig),
+  );
 
-  // The dropdown choice is the source of truth while the dialog is open:
-  // it drives the key slot, the solver mode, the LLM provider and the model.
-  const slot: ApiKeySlot =
-    PROVIDER_CHOICES.find((entry) => entry.value === choice)?.slot ?? "subq";
-  const isSnapChoice = choice === "subq-snap";
-  const llmSlot: LlmProviderId = slot;
-  const preset = LLM_PROVIDER_PRESETS[llmSlot];
-  const cfg = llmConfigs[llmSlot];
-  const isMetaSlot = slot === "meta";
-  const modelPresets = MODEL_PRESETS[llmSlot];
-  const knownModels = modelPresets.map((entry) => entry.value);
-  const effectiveModel = isSnapChoice ? SUBQ_MODEL : cfg.model.trim() || preset.defaultModel;
-  const modelSelectValue = knownModels.includes(effectiveModel)
-    ? effectiveModel
-    : CUSTOM_MODEL;
+  // SubQ-hosted LLM endpoints share the SubQ key; any other OpenAI-compatible
+  // endpoint gets its own key slot.
+  const keySlot: ApiKeySlot =
+    mode === "snap" ? "subq" : llmApiKeySlot(configDraft.baseUrl);
+  const apiKey = apiKeys[keySlot];
+  const testing = status === "testing";
+  const effectiveModel = llmModelOrDefault(configDraft.model);
+  const effectiveBaseUrl = llmBaseUrlOrDefault(configDraft.baseUrl);
 
   useEffect(() => {
     if (!open) return;
-    const initial: ProviderChoice =
-      solverProvider === "llm"
-        ? llmProvider === "meta"
-          ? "meta-llm"
-          : "subq-llm"
-        : "subq-snap";
-    setChoice(initial);
-    setModelDraft(llmConfigs[llmProvider].model);
-    setDraft(useApiKeyStore.getState().apiKeys[initial === "meta-llm" ? "meta" : "subq"] ?? "");
+    const initialMode: ApiMode = solverProvider === "llm" ? "llm" : "snap";
+    const initialConfig = withLlmDefaults(llmConfig);
+    const initialSlot =
+      initialMode === "snap" ? "subq" : llmApiKeySlot(initialConfig.baseUrl);
+    setMode(initialMode);
+    setConfigDraft(initialConfig);
+    setDraft(useApiKeyStore.getState().apiKeys[initialSlot] ?? "");
     setShow(false);
+    useApiKeyStore.getState().setActiveSlot(initialSlot);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
 
   useEffect(() => {
-    useApiKeyStore.getState().setActiveSlot(slot);
-    setDraft(useApiKeyStore.getState().apiKeys[slot] ?? "");
-    if (!isSnapChoice) setModelDraft(cfg.model);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [choice]);
+    if (!open) return;
+    useApiKeyStore.getState().setActiveSlot(keySlot);
+    setDraft(useApiKeyStore.getState().apiKeys[keySlot] ?? "");
+  }, [keySlot, open]);
 
-  const testing = status === "testing";
-
-  const applyChoiceSettings = () => {
-    if (isSnapChoice) {
+  const applySettings = (): LlmEndpointConfig => {
+    const normalized = withLlmDefaults(configDraft);
+    if (mode === "snap") {
       setSolverProvider("decision");
-      setLlmProvider("subq");
       useApiKeyStore.getState().setActiveSlot("subq");
-      return;
+      return normalized;
     }
     setSolverProvider("llm");
-    setLlmProvider(llmSlot);
-    const model = modelDraft.trim() || preset.defaultModel;
-    setLlmProviderConfig(llmSlot, { model, baseUrl: cfg.baseUrl });
-    useApiKeyStore.getState().setActiveSlot(llmSlot);
+    setLlmConfig(normalized);
+    useApiKeyStore.getState().setActiveSlot(llmApiKeySlot(normalized.baseUrl));
+    return normalized;
   };
 
   const handleTest = async () => {
-    applyChoiceSettings();
-    if (draft !== (apiKey ?? "")) setApiKey(draft, slot);
+    const cfg = applySettings();
+    const targetSlot: ApiKeySlot =
+      mode === "snap" ? "subq" : llmApiKeySlot(cfg.baseUrl);
+    useApiKeyStore.getState().setActiveSlot(targetSlot);
+    if (draft !== (useApiKeyStore.getState().apiKeys[targetSlot] ?? "")) {
+      setApiKey(draft, targetSlot);
+    }
     const ok = await testConnection(
-      isSnapChoice
+      mode === "snap"
         ? undefined
         : {
             baseUrl: cfg.baseUrl,
-            model: modelDraft.trim() || preset.defaultModel,
+            model: cfg.model,
+            providerLabel: llmProviderLabel(cfg.baseUrl),
           },
     );
     if (ok) close();
   };
 
   const handleSave = () => {
-    applyChoiceSettings();
-    setApiKey(draft, slot);
+    const cfg = applySettings();
+    const targetSlot: ApiKeySlot =
+      mode === "snap" ? "subq" : llmApiKeySlot(cfg.baseUrl);
+    useApiKeyStore.getState().setActiveSlot(targetSlot);
+    setApiKey(draft, targetSlot);
     close();
   };
 
   const handleClear = () => {
-    clearApiKey(slot);
+    clearApiKey(keySlot);
     setDraft("");
   };
 
   return (
     <Dialog open={open} onOpenChange={(next) => (next ? undefined : close())}>
-      <DialogContent className="sm:max-w-lg">
+      <DialogContent className="max-h-[85svh] overflow-y-auto sm:max-w-lg">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <KeyRound className="size-4 text-primary-ink" />
-            {isMetaSlot ? "Meta API key" : "SubQ API key"}
+            {mode === "snap" ? "SubQ API key" : "LLM API key"}
           </DialogTitle>
           <DialogDescription>
-            {isSnapChoice
-              ? "CubeBench calls the SubQ Decisions API directly from this browser tab. Pick a provider and model below; the key is kept in memory only."
-              : `CubeBench calls ${preset.label} (${effectiveModel}) directly from this browser tab via ${cfg.baseUrl.trim() || preset.defaultBaseUrl}. The key is kept in memory only.`}
+            {mode === "snap"
+              ? "CubeBench calls the SubQ Decisions API directly from this browser tab. The key is kept in memory only."
+              : `CubeBench calls ${effectiveModel} at ${effectiveBaseUrl} directly from this browser tab. Configure any OpenAI-compatible endpoint below; the key is kept in memory only.`}
           </DialogDescription>
         </DialogHeader>
 
         <div className="flex flex-col gap-3">
           <div className="flex flex-col gap-1">
-            <Label htmlFor="api-provider" className="text-[11px] text-muted-foreground">
-              Provider
-            </Label>
-            <Select
-              value={choice}
-              onValueChange={(value) => setChoice(value as ProviderChoice)}
+            <Label className="text-[11px] text-muted-foreground">Mode</Label>
+            <div
+              role="group"
+              aria-label="API mode"
+              className="flex border border-border"
             >
-              <SelectTrigger id="api-provider" className="h-9 text-xs">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {PROVIDER_CHOICES.map((entry) => (
-                  <SelectItem key={entry.value} value={entry.value}>
-                    {entry.label}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+              {MODE_CHOICES.map((entry) => (
+                <button
+                  key={entry.value}
+                  type="button"
+                  aria-pressed={mode === entry.value}
+                  onClick={() => setMode(entry.value)}
+                  className={cn(
+                    "flex min-h-8 flex-1 items-center justify-center px-2 py-1.5 text-center font-mono text-[9px] uppercase leading-tight tracking-wider transition-colors",
+                    mode === entry.value
+                      ? "bg-primary text-primary-foreground"
+                      : "text-muted-foreground hover:text-foreground",
+                  )}
+                >
+                  {entry.label}
+                </button>
+              ))}
+            </div>
           </div>
 
-          <div className="flex flex-col gap-1">
-            <Label htmlFor="api-model" className="text-[11px] text-muted-foreground">
-              Model
-            </Label>
-            {isSnapChoice ? (
+          {mode === "snap" ? (
+            <div className="flex flex-col gap-1">
+              <Label
+                htmlFor="api-model"
+                className="text-[11px] text-muted-foreground"
+              >
+                Model
+              </Label>
               <Input
                 id="api-model"
                 value={SUBQ_MODEL}
@@ -213,62 +200,39 @@ export function ApiKeyDialog() {
                 className="h-9 font-mono text-xs"
                 aria-describedby="api-model-note"
               />
-            ) : (
-              <Select
-                value={modelSelectValue}
-                onValueChange={(value) => {
-                  if (value !== CUSTOM_MODEL) setModelDraft(value);
-                }}
+              <p
+                id="api-model-note"
+                className="text-[11px] text-muted-foreground"
               >
-                <SelectTrigger id="api-model" className="h-9 font-mono text-xs">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {modelPresets.map((entry) => (
-                    <SelectItem key={entry.value} value={entry.value}>
-                      {entry.label}
-                    </SelectItem>
-                  ))}
-                  <SelectItem value={CUSTOM_MODEL}>Custom model…</SelectItem>
-                </SelectContent>
-              </Select>
-            )}
-            <p id="api-model-note" className="text-[11px] text-muted-foreground">
-              {isSnapChoice
-                ? "Snap always uses the SubQ Decisions API model. Your SubQ key is shared with Savant mode."
-                : `${preset.label} · ${cfg.baseUrl.trim() || preset.defaultBaseUrl} · changes apply on Save/Test.`}
-            </p>
-          </div>
-
-          {!isSnapChoice && modelSelectValue === CUSTOM_MODEL && (
-            <div className="flex flex-col gap-1">
-              <Label htmlFor="api-model-custom" className="text-[11px] text-muted-foreground">
-                Custom model ID
-              </Label>
-              <Input
-                id="api-model-custom"
-                value={modelDraft}
-                onChange={(event) => setModelDraft(event.target.value)}
-                placeholder={preset.defaultModel}
-                autoComplete="off"
-                spellCheck={false}
-                className="h-9 font-mono text-xs"
-              />
+                Snap always uses the SubQ Decisions API model. Your SubQ key is
+                shared with SubQ-hosted LLM endpoints.
+              </p>
             </div>
+          ) : (
+            <LlmEndpointFields
+              value={configDraft}
+              onChange={(patch) =>
+                setConfigDraft((current) => ({ ...current, ...patch }))
+              }
+            />
           )}
         </div>
 
         <div className="flex flex-col gap-2">
-          <label htmlFor="subq-api-key" className="text-xs font-medium">
-            API key
+          <label htmlFor={mode === "snap" ? "subq-api-key" : "llm-api-key"} className="text-xs font-medium">
+            {mode === "snap"
+              ? "SubQ API key"
+              : keySlot === "subq"
+                ? "API key (shared with SubQ)"
+                : "API key (OpenAI-compatible endpoint)"}
           </label>
           <div className="relative">
             <Input
-              id="subq-api-key"
+              id={mode === "snap" ? "subq-api-key" : "llm-api-key"}
               type={show ? "text" : "password"}
               value={draft}
               onChange={(event) => setDraft(event.target.value)}
-              placeholder={isMetaSlot ? "Meta MODEL_API_KEY..." : "sk-..."}
+              placeholder="sk-..."
               autoComplete="off"
               spellCheck={false}
               className="pr-9 font-mono text-xs"
@@ -284,6 +248,13 @@ export function ApiKeyDialog() {
               {show ? <EyeOff /> : <Eye />}
             </Button>
           </div>
+          {mode === "llm" && (
+            <p className="text-[11px] leading-relaxed text-muted-foreground">
+              {keySlot === "subq"
+                ? "This endpoint is hosted by SubQ, so it reuses the SubQ key."
+                : "This key is stored separately from the SubQ key and stays in memory only."}
+            </p>
+          )}
         </div>
 
         <div
@@ -320,11 +291,9 @@ export function ApiKeyDialog() {
               <p className="break-words">{error}</p>
             ) : testing ? (
               <p>
-                {isSnapChoice
+                {mode === "snap"
                   ? "Testing the key with a minimal Decisions API call…"
-                  : isMetaSlot
-                    ? "Testing the key with a minimal Meta Model API call…"
-                    : "Testing the key with a minimal provider call…"}
+                  : "Testing the key with a minimal provider call…"}
               </p>
             ) : status === "untested" ? (
               <p>Key set in memory. Test it to verify the connection.</p>

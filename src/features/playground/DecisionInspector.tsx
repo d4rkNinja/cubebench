@@ -7,7 +7,7 @@ import { formatMs, formatPercent } from "@/lib/format";
 import { useSettingsStore } from "@/stores/settings-store";
 import type { DecisionRecord } from "@/types/decision";
 import type { SolverSession } from "@/types/session";
-import { LLM_PROVIDER_PRESETS } from "@/types/subq";
+import { llmModelOrDefault } from "@/types/subq";
 import { CandidateExplorer } from "./CandidateExplorer";
 import { ProbabilityBars } from "./ProbabilityBars";
 import { RequestResponsePanel } from "./RequestResponsePanel";
@@ -44,13 +44,11 @@ export function DecisionInspector({
 }: DecisionInspectorProps) {
   const record = recordAtStep(records, selectedStep);
   const solverProvider = useSettingsStore((state) => state.solverProvider);
-  const llmProvider = useSettingsStore((state) => state.llmProvider);
-  const llmConfigs = useSettingsStore((state) => state.llmProviderConfigs);
+  const llmConfig = useSettingsStore((state) => state.llmConfig);
   const activeModel =
     record?.model ??
     (solverProvider === "llm"
-      ? llmConfigs[llmProvider].model.trim() ||
-        LLM_PROVIDER_PRESETS[llmProvider].defaultModel
+      ? llmModelOrDefault(llmConfig.model)
       : session.model);
 
   return (

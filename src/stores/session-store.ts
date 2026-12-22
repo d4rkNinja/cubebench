@@ -33,7 +33,12 @@ import type {
   SessionSettings,
   SolverSession,
 } from "@/types/session";
-import { LLM_PROVIDER_PRESETS, normalizeBaseUrl } from "@/types/subq";
+import {
+  llmApiKeySlot,
+  llmBaseUrlOrDefault,
+  llmModelOrDefault,
+  llmProviderLabel,
+} from "@/types/subq";
 import { useApiKeyStore } from "./api-key-store";
 import { useSettingsStore } from "./settings-store";
 
@@ -165,19 +170,19 @@ export const useSessionStore = create<SessionState>()((set, get) => {
 
   const runnerOptions = (): RunnerOptions => {
     const settings = useSettingsStore.getState();
-    const slot = settings.solverProvider === "llm" ? settings.llmProvider : "subq";
-    const preset = LLM_PROVIDER_PRESETS[settings.llmProvider];
-    const cfg = settings.llmProviderConfigs[settings.llmProvider];
+    const cfg = settings.llmConfig;
+    const slot =
+      settings.solverProvider === "llm" ? llmApiKeySlot(cfg.baseUrl) : "subq";
     return {
       repository: getRepository(),
       apiKey: useApiKeyStore.getState().apiKeys[slot] ?? "",
       provider: settings.solverProvider,
-      llmBaseUrl: cfg.baseUrl.trim()
-        ? normalizeBaseUrl(cfg.baseUrl)
-        : preset.defaultBaseUrl,
-      llmModel: cfg.model.trim() || preset.defaultModel,
-      llmProviderLabel: preset.label,
-      llmProviderId: settings.llmProvider,
+      llmBaseUrl: llmBaseUrlOrDefault(cfg.baseUrl),
+      llmModel: llmModelOrDefault(cfg.model),
+      llmProviderLabel: llmProviderLabel(cfg.baseUrl),
+      llmMaxOutputTokens: cfg.maxOutputTokens,
+      llmMaxTokenWindow: cfg.maxTokenWindow,
+      llmReasoningEffort: cfg.reasoningEffort,
       callbacks: callbacks(),
     };
   };
@@ -187,11 +192,13 @@ export const useSessionStore = create<SessionState>()((set, get) => {
     if (!session || busy) return;
     if (kind === "start" ? !canStart(session) : !canStep(session)) return;
     const settings = useSettingsStore.getState();
-    const slot = settings.solverProvider === "llm" ? settings.llmProvider : "subq";
+    const cfg = settings.llmConfig;
+    const slot =
+      settings.solverProvider === "llm" ? llmApiKeySlot(cfg.baseUrl) : "subq";
     if (!useApiKeyStore.getState().apiKeys[slot]) {
       const keyLabel =
         settings.solverProvider === "llm"
-          ? LLM_PROVIDER_PRESETS[slot].label
+          ? llmProviderLabel(cfg.baseUrl)
           : "SubQ";
       set({
         error: `Enter a ${keyLabel} API key before starting the solver.`,

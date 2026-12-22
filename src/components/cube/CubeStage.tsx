@@ -28,7 +28,7 @@ import {
 import { useSettingsStore } from "@/stores/settings-store";
 import type { DecisionRecord } from "@/types/decision";
 import type { SolverSession } from "@/types/session";
-import { SUBQ_LLM_MODEL } from "@/types/subq";
+import { llmModelOrDefault } from "@/types/subq";
 import { cn } from "@/lib/utils";
 import { CubeNet } from "./CubeNet";
 
@@ -78,9 +78,12 @@ export function CubeStage({
   );
   const speed = useSettingsStore((state) => state.animationSpeed);
   const solverProvider = useSettingsStore((state) => state.solverProvider);
+  const llmConfig = useSettingsStore((state) => state.llmConfig);
   const activeModel =
     records[records.length - 1]?.model ??
-    (solverProvider === "llm" ? SUBQ_LLM_MODEL : session.model);
+    (solverProvider === "llm"
+      ? llmModelOrDefault(llmConfig.model)
+      : session.model);
   const compact = useMediaQuery("(max-width: 640px)");
 
   const containerRef = useRef<HTMLDivElement | null>(null);

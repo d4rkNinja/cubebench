@@ -19,6 +19,7 @@ import {
   readPreviousResponseId,
   readPreviousToolCall,
   requestLlmMove,
+  type ReasoningEffort,
   type RequestLlmMoveOptions,
 } from "@/providers/subq/subq-llm";
 import type { SessionRepository, StoredRequest } from "@/storage/repositories/types";
@@ -72,13 +73,15 @@ export interface RunnerOptions {
   provider?: SolverProvider;
   /**
    * LLM agent endpoint (LLM mode only). Lets the caller point the agent at
-   * SubQ Savant or Meta Muse Ember with an editable base URL + model.
+   * any OpenAI-compatible endpoint with an editable base URL, model name,
+   * output cap and reasoning effort.
    */
   llmBaseUrl?: string;
   llmModel?: string;
   llmProviderLabel?: string;
-  /** Provider slot id ("subq" | "meta"); SubQ enables stateful chaining. */
-  llmProviderId?: string;
+  llmMaxOutputTokens?: number;
+  llmMaxTokenWindow?: number;
+  llmReasoningEffort?: ReasoningEffort;
   callbacks?: RunnerCallbacks;
   now?: () => number;
 }
@@ -317,6 +320,9 @@ async function runLoop(
           baseUrl: options.llmBaseUrl,
           model: options.llmModel,
           providerLabel: options.llmProviderLabel,
+          maxOutputTokens: options.llmMaxOutputTokens,
+          maxTokenWindow: options.llmMaxTokenWindow,
+          reasoningEffort: options.llmReasoningEffort,
           signal: run.controller.signal,
           timeoutMs: session.settings.requestTimeoutMs,
           maxRetries: session.settings.maxRetries,
